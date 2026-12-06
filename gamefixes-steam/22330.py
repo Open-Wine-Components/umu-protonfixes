@@ -23,6 +23,8 @@ def main_with_id(game_id: str) -> None:
 
     # Run script extender if it exists.
     mapping = get_redirect_name(game_id)
+    if game_id == 489830:
+        util.protontricks('d3dcompiler_47')
     if os.path.isfile(mapping.to_value):
         util.replace_command(mapping.from_value, mapping.to_value)
 
