@@ -50,7 +50,7 @@ def active_device_ids(system_reg: Path) -> set[int]:
     return ids
 
 
-def audio_device_offset(data: bytes) -> int | None:
+def audio_device_offset(data: bytes | bytearray) -> int | None:
     """Offset of the AudioDeviceUID Int64Property value, or None."""
     name = b'AudioDeviceUID\x00'
     pos = data.find(name)
