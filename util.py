@@ -454,6 +454,37 @@ def regedit_add(
         process.wait()
 
 
+def regedit_key_exists(folder: str) -> bool:
+    r"""Check whether a registry key exists in the prefix, without starting Wine
+
+    Reads the prefix's registry files directly, so a fix can skip a
+    regedit_add() that is already done: each `wine reg add` is a full Wine
+    start. HKCR is checked in HKLM\Software\Classes, where Wine creates new
+    class keys. Only ASCII key names are supported (Wine escapes others).
+    """
+    hives = {
+        'HKEY_LOCAL_MACHINE': ('system.reg', ''),
+        'HKLM': ('system.reg', ''),
+        'HKEY_CLASSES_ROOT': ('system.reg', 'Software\\Classes\\'),
+        'HKCR': ('system.reg', 'Software\\Classes\\'),
+        'HKEY_CURRENT_USER': ('user.reg', ''),
+        'HKCU': ('user.reg', ''),
+    }
+    root, _, path = folder.strip('\\').partition('\\')
+    if root.upper() not in hives or not path:
+        log.warn(f'Unsupported registry key for a lookup: {folder}')
+        return False
+
+    reg_file, prefix = hives[root.upper()]
+    # Key lines look like [Software\\Classes\\com.example] 1733500000
+    header = '[' + (prefix + path).replace('\\', '\\\\').lower() + ']'
+    try:
+        with open(protonprefix() / reg_file, encoding='utf-8', errors='replace') as f:
+            return any(line.lower().startswith(header) for line in f)
+    except OSError:
+        return False
+
+
 def replace_command(
     orig: str, repl: str, match_flags: re.RegexFlag = re.IGNORECASE
 ) -> bool:
