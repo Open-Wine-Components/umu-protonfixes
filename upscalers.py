@@ -800,7 +800,7 @@ def setup_upscalers(
         # assume they know what they are doing and enable the extended GPU support for them.
         if env.get('PROTON_FSR4_UPGRADE') not in {'0', None}:
             env.setdefault('FSR4_UPGRADE', '1')
-        if 'mlfg' in env:
+        if 'mlfg' in compat_config:
             env.setdefault('MLFG_UPGRADE', '1')
     else:
         # At the same time if PROTON_FSR4_UPGRADE is set to '0', disable the upgrade, unless
