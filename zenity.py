@@ -9,6 +9,16 @@ import time
 class ZenityWaitDialog:
     """Implements a waiting dialog using zenity"""
 
+    # Fixes that have nothing left to install return within a moment. A dialog
+    # for those is only a flicker, and a window that is mapped and destroyed in
+    # the same instant can stay behind as a dead entry in the window manager's
+    # window list (openbox with tint2 shows it as an "Untitled" task that cannot
+    # be closed). So the dialog only comes up once the fixes have been running
+    # for SHOW_DELAY seconds, and one that came up stays for at least MIN_SHOWN
+    # seconds before it is closed.
+    SHOW_DELAY = 1.0
+    MIN_SHOWN = 1.0
+
     def __init__(self, zenity_bin: str) -> None:
         """Initialize zenity dialog
 
@@ -20,6 +30,8 @@ class ZenityWaitDialog:
         """
         self._zenity = zenity_bin
         self._proc: subprocess.Popen | None = None
+        self._proc_started = 0.0
+        self._lock = threading.Lock()
         self._stop_evt = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -59,25 +71,30 @@ class ZenityWaitDialog:
         return proc
 
     def start(self, *, text: str, title: str = 'ProtonFixes') -> None:
-        """Show the wait dialog"""
-        try:
-            self._proc = self._start_one(text, title)
-        except FileNotFoundError:
-            self._proc = None
-            return
-
-        if not self._proc:
-            return
+        """Show the wait dialog once the work has been running for SHOW_DELAY"""
 
         def _watch() -> None:
-            while not self._stop_evt.is_set():
-                if self._proc and self._proc.poll() is not None:
-                    try:
-                        self._proc = self._start_one(text, title)
-                    except FileNotFoundError:
-                        self._proc = None
+            # Nothing is shown when stop() comes first
+            if self._stop_evt.wait(self.SHOW_DELAY):
+                return
+
+            while True:
+                # stop() takes this lock after setting the event, so no dialog
+                # can be started behind its back
+                with self._lock:
+                    if self._stop_evt.is_set():
                         return
-                time.sleep(0.25)
+                    # (Re)start the dialog when it is not running, e.g. closed
+                    if self._proc is None or self._proc.poll() is not None:
+                        try:
+                            self._proc = self._start_one(text, title)
+                        except OSError:
+                            self._proc = None
+                        if not self._proc:
+                            return  # no display or no zenity; skip
+                        self._proc_started = time.monotonic()
+                if self._stop_evt.wait(0.25):
+                    return
 
         self._thread = threading.Thread(target=_watch, daemon=True)
         self._thread.start()
@@ -86,23 +103,32 @@ class ZenityWaitDialog:
         """Hide the wait dialog"""
         self._stop_evt.set()
 
-        if self._proc and self._proc.poll() is None:
+        with self._lock:
+            proc = self._proc
+            started = self._proc_started
+
+        if proc and proc.poll() is None:
+            # Do not close a dialog that only just came up, see MIN_SHOWN
+            remaining = self.MIN_SHOWN - (time.monotonic() - started)
+            if remaining > 0:
+                time.sleep(remaining)
+
             # Ask zenity to finish (so it auto-closes without showing OK)
             try:
-                if self._proc.stdin:
-                    self._proc.stdin.write(b'100\n')
-                    self._proc.stdin.flush()
-                    self._proc.stdin.close()
+                if proc.stdin:
+                    proc.stdin.write(b'100\n')
+                    proc.stdin.flush()
+                    proc.stdin.close()
             except Exception:
                 pass
 
             # Give it a moment to exit cleanly
             try:
-                self._proc.wait(timeout=1.0)
+                proc.wait(timeout=1.0)
             except Exception:
                 # Fallback: kill it
                 try:
-                    self._proc.terminate()
+                    proc.terminate()
                 except Exception:
                     pass
 
