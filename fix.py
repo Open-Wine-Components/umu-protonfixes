@@ -2,6 +2,7 @@
 
 import os
 import re
+import stat
 import sys
 import csv
 
@@ -131,10 +132,26 @@ def get_module_name(game_id: str, default: bool = False, local: bool = False) ->
     )
 
 
+def _is_dir_owned_and_private(path: str) -> bool:
+    """Ensure a directory is owned by the current user and not writable by others"""
+    try:
+        dir_stat = os.stat(path)
+    except OSError:
+        return False
+    return dir_stat.st_uid == os.getuid() and not (
+        dir_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    )
+
+
 def _run_fix_local(game_id: str, stage: str, default: bool = False) -> bool:
     """Check if a local gamefix is available first and run it"""
     localpath = os.path.expanduser('~/.config/protonfixes/localfixes')
     module_name = game_id if not default else 'default'
+
+    # Refuse to load local gamefixes from a directory that could be tampered
+    # with by other users, to avoid executing attacker-planted code
+    if not os.path.isdir(localpath) or not _is_dir_owned_and_private(localpath):
+        return False
 
     # Check if local gamefix exists
     if not os.path.isfile(os.path.join(localpath, module_name + '.py')):
