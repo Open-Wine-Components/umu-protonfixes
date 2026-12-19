@@ -9,7 +9,6 @@ def early() -> None:
 
 
 def main() -> None:
-    # Replace launcher with game exe in proton arguments
     util.protontricks('vcrun2019')
     util.protontricks('allfonts')
     util.protontricks('dotnet462')
