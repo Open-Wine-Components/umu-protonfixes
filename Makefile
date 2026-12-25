@@ -85,6 +85,7 @@ winetricks-install: winetricks-dist
 
 $(OBJDIR)/libmspack: | $(OBJDIR)
 	rsync -arx --delete subprojects/libmspack $(OBJDIR)
+	find $(CURDIR)/patches/libmspack/ -name "*.patch" | sort | xargs -n1 patch -d $(OBJDIR)/libmspack -Np1 -i
 
 #
 # cabextract

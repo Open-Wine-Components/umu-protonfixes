@@ -1,0 +1,32 @@
+From: GloriousEggroll <gloriouseggroll@gmail.com>
+Subject: [PATCH] cabinfo: include system.h, which cab.h needs now
+
+libmspack commit 808631f embeds struct mspack_system_o in a struct of
+cab.h. cabinfo.c includes cab.h without system.h and doesn't compile:
+
+  mspack/cab.h:101:26: error: field 'sys' has incomplete type
+
+With MSPACK_NO_DEFAULT_SYSTEM, system.h defines memcmp(), memset() and
+strlen() itself, which conflicts with <string.h>. cabinfo doesn't link
+libmspack and uses <string.h>, so undefine it.
+
+Drop this patch when upstream has fixed the build.
+---
+--- a/cabextract/src/cabinfo.c
++++ b/cabextract/src/cabinfo.c
+@@ -27,12 +27,15 @@
+ /* include some headers from the cut-down copy of libmspack
+  * - mspack.h for MSCAB_ATTRIB_?? defines
+  * - macros.h for LD and EndGetI?? macros
++ * - system.h for struct mspack_system_o, which cab.h needs
+  * - cab.h for cab structure offsets
+  * cabinfo does not use the system-wide <mspack.h> nor does it
+  * link with any libmspack functions. It's a standalone program.
+  */
++#undef MSPACK_NO_DEFAULT_SYSTEM /* use memcmp() etc. from <string.h> */
+ #include "mspack/mspack.h"
+ #include "mspack/macros.h"
++#include "mspack/system.h"
+ #include "mspack/cab.h"
+ 
+ #if HAVE_FSEEKO
