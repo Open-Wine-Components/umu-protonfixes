@@ -132,9 +132,12 @@ def _install(game_dir: Path, target: Path) -> None:
         )
 
         for name in REQUIRED_FILES:
+            source = _find_file(game_dir, name)
+            if not source:
+                raise FileNotFoundError(f'{name} is missing in "{game_dir}"')
             dest = new / name
             dest.parent.mkdir(exist_ok=True)
-            shutil.copyfile(_find_file(game_dir, name), dest)
+            shutil.copyfile(source, dest)
         (new / 'music').mkdir(exist_ok=True)
         for name in MUSIC_FILES:
             if source := _find_file(game_dir, name):
