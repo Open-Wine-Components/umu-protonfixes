@@ -277,14 +277,13 @@ You need the following prerequisites for these checks:
 
 ```bash
 python -m pip install --upgrade pip
-pip install ijson trio "steam[client]"
+pip install ijson trio
 ```
 
-On Arch / Manjaro with installed `yay`:
+On Arch / Manjaro:
 
 ```bash
 sudo pacman -Sy python-ijson python-trio
-sudo yay -Sy python-steam
 ```
 
 ### Unit tests

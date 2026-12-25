@@ -29,7 +29,6 @@ jobs:
         run: |
           pip install ijson
           pip install trio
-          pip install "steam[client]"
 
       # PyRight, the unit tests, and other scripts import/resolve the "protonfixes" module
       # We are using the path "umu-protonfixes", which isn't a valid module name and can't be used

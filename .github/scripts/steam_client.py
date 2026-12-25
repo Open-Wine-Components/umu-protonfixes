@@ -1,54 +1,51 @@
-"""Steam Client"""
+"""Validate app ids with Steam's public web APIs, no login or API key is needed"""
 
+import json
 import sys
-from steam.client import SteamClient
-from steam.core.msg import MsgProto
-from steam.enums import EResult
-from steam.enums.emsg import EMsg
-from steam.utils.proto import proto_to_dict
+import time
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+API = 'https://api.steampowered.com'
+RETRIES = 4
+
+
+def _get(path: str, params: dict[str, Any]) -> dict[str, Any] | None:
+    """Query the API
+
+    Raises:
+        ValueError: When Steam doesn't give a usable answer
+
+    Returns:
+        dict[str, Any] | None: The response, None if it was "404 Not Found"
+
+    """
+    request = Request(
+        f'{API}/{path}/v1/?{urlencode(params)}',
+        headers={'User-Agent': 'umu-protonfixes'},
+    )
+    error: Exception | None = None
+    for attempt in range(RETRIES):
+        if attempt:
+            time.sleep(2**attempt)
+        try:
+            with urlopen(request, timeout=30) as resp:
+                return json.load(resp)['response']
+        except HTTPError as err:
+            if err.code == 404:
+                return None
+            error = err
+        except (URLError, TimeoutError, ConnectionError, KeyError, ValueError) as err:
+            error = err
+        print(f'Steam request failed: {error!r}', file=sys.stderr)
+
+    raise ValueError(f'Error retrieving data from Steam: {path}') from error
 
 
 class Steam:
-    """Minimal implementation of the SteamClient package that allows app id validation"""
-
-    def __init__(self) -> None:
-        """Setup SteamClient and it's events
-
-        Raises:
-            ValueError: When the SteamClient fires it's "error" event
-
-        """
-        self.logged_on_once = False
-
-        self.steam = client = SteamClient()
-
-        # FIXME: pyright outputs 'error: Object of type "None" cannot be called (reportOptionalCall)'
-        @client.on(SteamClient.EVENT_ERROR)  # pyright: ignore (reportOptionalCall)
-        def handle_error(result: EResult) -> None:
-            raise ValueError(f'Steam error: {repr(result)}')
-
-        @client.on(SteamClient.EVENT_CONNECTED)  # pyright: ignore (reportOptionalCall)
-        def handle_connected() -> None:
-            print(f'Connected to {client.current_server_addr}', file=sys.stderr)
-
-        @client.on(SteamClient.EVENT_CHANNEL_SECURED)  # pyright: ignore (reportOptionalCall)
-        def send_login() -> None:
-            if self.logged_on_once and self.steam.relogin_available:
-                self.steam.relogin()
-
-        @client.on(SteamClient.EVENT_DISCONNECTED)  # pyright: ignore (reportOptionalCall)
-        def handle_disconnect() -> None:
-            print('Steam disconnected', file=sys.stderr)
-            if self.logged_on_once:
-                print('Reconnecting...', file=sys.stderr)
-                client.reconnect(maxdelay=30)
-
-        @client.on(SteamClient.EVENT_LOGGED_ON)  # pyright: ignore (reportOptionalCall)
-        def handle_after_logon() -> None:
-            self.logged_on_once = True
-
-        client.anonymous_login()
+    """Minimal client that allows app id validation"""
 
     def get_valid_appids(self, appids: set[int]) -> set[int]:
         """Queries Steam for the specified appids.
@@ -63,20 +60,23 @@ class Steam:
             set[int]: Only valid app ids will be returned
 
         """
-        # https://github.com/SteamRE/SteamKit/blob/master/SteamKit2/SteamKit2/Base/Generated/SteamMsgClientServerAppInfo.cs#L331
-        resp = self.steam.send_job_and_wait(
-            message=MsgProto(EMsg.ClientPICSProductInfoRequest),
-            body_params={
-                'apps': map(lambda x: {'appid': x}, appids),
-                'meta_data_only': True,
-            },
-            timeout=15,
-        )
-
-        if not resp:
-            err = 'Error retrieving appinfo from Steam'
+        query = {
+            'ids': [{'appid': appid} for appid in sorted(appids)],
+            'context': {'language': 'english', 'country_code': 'US'},
+        }
+        resp = _get('IStoreBrowseService/GetItems', {'input_json': json.dumps(query)})
+        items = (resp or {}).get('store_items')
+        if not items:
+            err = 'Error retrieving store items from Steam'
             raise ValueError(err)
 
-        apps: list[dict[str, Any]] = proto_to_dict(resp).get('apps') or []
+        valid = {item['appid'] for item in items if item.get('success') == 1}
 
-        return {app['appid'] for app in apps}
+        # The store doesn't know games that were delisted or aren't sold in this region
+        return valid | {x for x in appids - valid if self._has_player_count(x)}
+
+    @staticmethod
+    def _has_player_count(appid: int) -> bool:
+        """Steam knows the number of players of every app, even if it was delisted"""
+        resp = _get('ISteamUserStats/GetNumberOfCurrentPlayers', {'appid': appid})
+        return resp is not None and resp.get('result') == 1

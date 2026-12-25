@@ -18,4 +18,3 @@ repos:
         additional_dependencies:
           - ijson
           - trio
-          - steam[client]
