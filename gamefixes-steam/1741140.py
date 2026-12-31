@@ -1,10 +1,28 @@
 """Game fix for War Wind"""
 
 import os
-import re
 
 from protonfixes import util
-from protonfixes.logger import log
+
+# hook=0: Opening the multiplayer and custom scenario wizard from the main menu
+# corrupts the colors of the menu, and they stay wrong after it is closed. The
+# game runs in 256 colors, and cnc-ddraw hooks the palette functions of Windows,
+# which can overwrite the palette of the game with the one of the dialog.
+#
+# windowed, fullscreen, maintas: Use borderless fullscreen and keep the aspect
+# ratio. When cnc-ddraw changes the display mode to 640x480, Wine scales it to
+# the screen and takes the last rows of the screen for the desktop. Its cursor is
+# shown there and the game stops scrolling.
+#
+# minfps: From cnc-ddraw's War Wind preset, which is only in its default file.
+DDRAW_INI = """\
+[WW]
+hook=0
+windowed=true
+fullscreen=true
+maintas=true
+minfps=-1
+"""
 
 
 def early() -> None:
@@ -14,7 +32,7 @@ def early() -> None:
 
 
 def main() -> None:
-    """Fix the videos, the Windows NT prompt and the colors of the main menu"""
+    """Fix the videos, the Windows NT prompt, the menu colors and the scrolling"""
     # The intro crashes with Wine's Cinepak decoder
     util.protontricks('cinepak')
 
@@ -24,31 +42,13 @@ def main() -> None:
     if not util.regedit_key_exists(key):
         util.regedit_add(key, 'Version', 'REG_SZ', 'win95')
 
-    disable_cnc_ddraw_hooks()
-
-
-def disable_cnc_ddraw_hooks() -> None:
-    """Set hook=0 for War Wind in cnc-ddraw's ddraw.ini
-
-    Opening the multiplayer and custom scenario wizard from the main menu
-    corrupts the colors of the menu, and they stay wrong after it is closed.
-    The game runs in 256 colors, and cnc-ddraw hooks the palette functions of
-    Windows (SelectPalette, RealizePalette), which can overwrite the palette of
-    the game with the one of the dialog. There is no setting for only these
-    hooks, so turn all of them off.
-    """
-    ini = util.protonprefix() / 'drive_c/windows/syswow64/ddraw.ini'
-
-    if not ini.is_file():
-        # cnc-ddraw only generates its default file if there is none, and uses
-        # its built-in defaults for missing settings. minfps is from its preset.
-        log.info('Creating ddraw.ini')
-        ini.write_bytes(b'[WW]\r\nhook=0\r\nminfps=-1\r\n')
-        return
-
-    # Add it to the War Wind preset, leave everything else as it is
-    old = ini.read_bytes()
-    new = re.sub(rb'(?m)^\[WW\](\r?\n)(?!hook=)', rb'[WW]\1hook=0\1', old, count=1)
-    if new != old:
-        log.info('Setting hook=0 for War Wind in ddraw.ini')
-        ini.write_bytes(new)
+    # Use a separate file next to cnc-ddraw's own ddraw.ini, so that one doesn't
+    # have to be changed. Settings that are not in the file use the built-in
+    # defaults of cnc-ddraw.
+    if 'CNC_DDRAW_CONFIG_FILE' not in os.environ:
+        ini = util.protonprefix() / 'drive_c/windows/syswow64/war-wind-ddraw.ini'
+        if not ini.exists():
+            ini.write_text(DDRAW_INI, encoding='ascii')
+        util.set_environment(
+            'CNC_DDRAW_CONFIG_FILE', 'C:\\windows\\syswow64\\war-wind-ddraw.ini'
+        )
