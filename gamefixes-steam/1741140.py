@@ -42,13 +42,20 @@ def main() -> None:
     if not util.regedit_key_exists(key):
         util.regedit_add(key, 'Version', 'REG_SZ', 'win95')
 
-    # Use a separate file next to cnc-ddraw's own ddraw.ini, so that one doesn't
-    # have to be changed. Settings that are not in the file use the built-in
-    # defaults of cnc-ddraw.
-    if 'CNC_DDRAW_CONFIG_FILE' not in os.environ:
-        ini = util.protonprefix() / 'drive_c/windows/syswow64/war-wind-ddraw.ini'
-        if not ini.exists():
-            ini.write_text(DDRAW_INI, encoding='ascii')
-        util.set_environment(
-            'CNC_DDRAW_CONFIG_FILE', 'C:\\windows\\syswow64\\war-wind-ddraw.ini'
-        )
+    # Proton takes an empty value and 0 as off
+    if os.environ.get('PROTON_USE_CNC_DDRAW', '') not in ('', '0'):
+        configure_cnc_ddraw()
+
+
+def configure_cnc_ddraw() -> None:
+    """Use a separate file next to cnc-ddraw's own ddraw.ini, so that one is not changed"""
+    if 'CNC_DDRAW_CONFIG_FILE' in os.environ:
+        return
+
+    # Settings that are not in the file use the built-in defaults of cnc-ddraw
+    ini = util.protonprefix() / 'drive_c/windows/syswow64/war-wind-ddraw.ini'
+    if not ini.exists():
+        ini.write_text(DDRAW_INI, encoding='ascii')
+    util.set_environment(
+        'CNC_DDRAW_CONFIG_FILE', 'C:\\windows\\syswow64\\war-wind-ddraw.ini'
+    )
