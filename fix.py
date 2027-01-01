@@ -11,7 +11,7 @@ from importlib import import_module
 from pathlib import Path
 
 from .util import ProtonVersion
-from .config import config
+from .config import config, get_localfixes_dir
 from .checks import run_checks
 from .logger import log
 
@@ -132,7 +132,7 @@ def get_module_name(game_id: str, default: bool = False, local: bool = False) ->
     )
 
 
-def _is_dir_owned_and_private(path: str) -> bool:
+def _is_dir_owned_and_private(path: str | Path) -> bool:
     """Ensure a directory is owned by the current user and not writable by others"""
     try:
         dir_stat = os.stat(path)
@@ -145,21 +145,24 @@ def _is_dir_owned_and_private(path: str) -> bool:
 
 def _run_fix_local(game_id: str, stage: str, default: bool = False) -> bool:
     """Check if a local gamefix is available first and run it"""
-    localpath = os.path.expanduser('~/.config/protonfixes/localfixes')
+    localpath = get_localfixes_dir()
+    config_dir = localpath.parent
     module_name = game_id if not default else 'default'
 
     # Refuse to load local gamefixes from a directory that could be tampered
     # with by other users, to avoid executing attacker-planted code
-    if not os.path.isdir(localpath) or not _is_dir_owned_and_private(localpath):
+    if not localpath.is_dir() or not _is_dir_owned_and_private(localpath):
         return False
 
     # Check if local gamefix exists
-    if not os.path.isfile(os.path.join(localpath, module_name + '.py')):
+    if not (localpath / f'{module_name}.py').is_file():
         return False
 
     # Ensure local gamefixes are importable as modules via PATH
-    with open(os.path.join(localpath, '__init__.py'), 'a', encoding='utf-8'):
-        sys.path.append(os.path.expanduser('~/.config/protonfixes'))
+    with open(localpath / '__init__.py', 'a', encoding='utf-8'):
+        config_dir_str = str(config_dir)
+        if config_dir_str not in sys.path:
+            sys.path.append(config_dir_str)
 
     # Run fix
     return _run_fix(game_id, stage, default, True)

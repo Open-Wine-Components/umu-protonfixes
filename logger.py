@@ -18,13 +18,23 @@ class LogLevel(Enum):
     DEBUG = '\u001b[35m'
 
 
+def _get_cache_root() -> Path:
+    """Resolve XDG_CACHE_HOME per the XDG Base Directory Specification."""
+    value = os.getenv('XDG_CACHE_HOME')
+    if value:
+        path = Path(value).expanduser()
+        if path.is_absolute():
+            return path
+    return Path('~/.cache').expanduser()
+
+
 class Log:
     """Log to stderr for steam dumps"""
 
     pfx = f'ProtonFixes[{os.getpid()}]'
     is_tty = os.isatty(sys.stderr.fileno())
 
-    _cache_root = Path(os.getenv('XDG_CACHE_HOME', '~/.cache')).expanduser()
+    _cache_root = _get_cache_root()
     _log_dir = _cache_root / 'protonfixes'
     try:
         _log_dir.mkdir(parents=True, exist_ok=True)

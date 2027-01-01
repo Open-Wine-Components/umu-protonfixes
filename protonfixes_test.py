@@ -1,11 +1,13 @@
+import importlib
 import os
+import sys
 import tempfile
 import unittest
 
 from pathlib import Path
 from unittest.mock import patch, mock_open
 
-from . import fix, util
+from . import config as config_mod, fix, logger as logger_mod, util
 from .config import Config
 
 
@@ -1049,6 +1051,269 @@ class TestSteamVdf(unittest.TestCase):
             },
         ):
             self.assertIsNone(util.get_steam_account_id())
+
+
+class TestXdgBaseDirs(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.base_dir = Path(self.temp_dir.name)
+        self.fake_home = self.base_dir / 'home'
+        self.fake_home.mkdir()
+        self.xdg_config = self.base_dir / 'xdg_config'
+        self.xdg_config.mkdir()
+        self.xdg_cache = self.base_dir / 'xdg_cache'
+        self.xdg_cache.mkdir()
+        self.work_dir = self.base_dir / 'cwd'
+        self.work_dir.mkdir()
+        self._orig_sys_path = list(sys.path)
+        self._orig_cwd = os.getcwd()
+
+    def tearDown(self):
+        os.chdir(self._orig_cwd)
+        sys.path[:] = self._orig_sys_path
+        for mod_name in [
+            name
+            for name in sys.modules
+            if name == 'localfixes' or name.startswith('localfixes.')
+        ]:
+            sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
+        self.temp_dir.cleanup()
+
+    def _clear_localfixes_modules(self):
+        for mod_name in [
+            name
+            for name in sys.modules
+            if name == 'localfixes' or name.startswith('localfixes.')
+        ]:
+            sys.modules.pop(mod_name, None)
+        importlib.invalidate_caches()
+
+    def test_xdg_path_helpers(self):
+        """Verifies config path helpers respect XDG vars and ignore empty/relative values."""
+        with patch.dict(
+            os.environ,
+            {
+                'HOME': str(self.fake_home),
+                'XDG_CONFIG_HOME': str(self.xdg_config),
+                'XDG_CACHE_HOME': str(self.xdg_cache),
+            },
+            clear=False,
+        ):
+            self.assertEqual(config_mod.get_config_dir(), self.xdg_config / 'protonfixes')
+            self.assertEqual(config_mod.get_cache_dir(), self.xdg_cache / 'protonfixes')
+            self.assertEqual(
+                config_mod.get_localfixes_dir(),
+                self.xdg_config / 'protonfixes' / 'localfixes',
+            )
+
+        for xdg_val in ('', 'relative/dir'):
+            with patch.dict(
+                os.environ,
+                {
+                    'HOME': str(self.fake_home),
+                    'XDG_CONFIG_HOME': xdg_val,
+                    'XDG_CACHE_HOME': xdg_val,
+                },
+                clear=False,
+            ):
+                self.assertEqual(
+                    config_mod.get_config_dir(),
+                    self.fake_home / '.config' / 'protonfixes',
+                )
+                self.assertEqual(
+                    config_mod.get_cache_dir(),
+                    self.fake_home / '.cache' / 'protonfixes',
+                )
+                self.assertEqual(
+                    config_mod.get_localfixes_dir(),
+                    self.fake_home / '.config' / 'protonfixes' / 'localfixes',
+                )
+
+    def test_config_loads_from_xdg_config_home(self):
+        """Verifies config.py loads config.ini and cache_dir from XDG dirs without touching ~/.config."""
+        pf_cfg_dir = self.xdg_config / 'protonfixes'
+        pf_cfg_dir.mkdir(parents=True)
+        (pf_cfg_dir / 'config.ini').write_text(
+            '[main]\nenable_checks = false\nenable_global_fixes = false\n',
+            encoding='utf-8',
+        )
+
+        env = {
+            'HOME': str(self.fake_home),
+            'XDG_CONFIG_HOME': str(self.xdg_config),
+            'XDG_CACHE_HOME': str(self.xdg_cache),
+        }
+        try:
+            with patch.dict(os.environ, env, clear=False):
+                reloaded = importlib.reload(config_mod)
+                self.assertEqual(reloaded.base_config, self.xdg_config)
+                self.assertEqual(reloaded.base_cache, self.xdg_cache)
+                self.assertFalse(reloaded.config.main.enable_checks)
+                self.assertFalse(reloaded.config.main.enable_global_fixes)
+                self.assertEqual(
+                    reloaded.config.path.cache_dir, self.xdg_cache / 'protonfixes'
+                )
+                self.assertFalse((self.fake_home / '.config').exists())
+        finally:
+            importlib.reload(config_mod)
+
+    def test_config_empty_and_unset_xdg_fallback_to_home(self):
+        """Verifies empty or unset XDG_CONFIG_HOME / XDG_CACHE_HOME fall back to ~/.config and ~/.cache."""
+        fallback_cfg_dir = self.fake_home / '.config' / 'protonfixes'
+        fallback_cfg_dir.mkdir(parents=True)
+        (fallback_cfg_dir / 'config.ini').write_text(
+            '[main]\nenable_checks = false\nenable_global_fixes = true\n',
+            encoding='utf-8',
+        )
+
+        os.chdir(self.work_dir)
+        for case_env in (
+            {'HOME': str(self.fake_home), 'XDG_CONFIG_HOME': '', 'XDG_CACHE_HOME': ''},
+            {
+                'HOME': str(self.fake_home),
+                'XDG_CONFIG_HOME': 'relative/config',
+                'XDG_CACHE_HOME': 'relative/cache',
+            },
+            {'HOME': str(self.fake_home)},
+        ):
+            try:
+                with patch.dict(os.environ, case_env, clear=False):
+                    if 'XDG_CONFIG_HOME' not in case_env:
+                        os.environ.pop('XDG_CONFIG_HOME', None)
+                    if 'XDG_CACHE_HOME' not in case_env:
+                        os.environ.pop('XDG_CACHE_HOME', None)
+                    reloaded = importlib.reload(config_mod)
+                    self.assertEqual(reloaded.base_config, self.fake_home / '.config')
+                    self.assertEqual(reloaded.base_cache, self.fake_home / '.cache')
+                    self.assertFalse(reloaded.config.main.enable_checks)
+                    self.assertEqual(
+                        reloaded.config.path.cache_dir,
+                        self.fake_home / '.cache' / 'protonfixes',
+                    )
+                    self.assertFalse((self.work_dir / 'protonfixes').exists())
+            finally:
+                importlib.reload(config_mod)
+
+    def test_logger_empty_xdg_cache_home_falls_back_to_home_cache(self):
+        """Verifies logger.py ignores empty/relative XDG_CACHE_HOME instead of writing to CWD."""
+        os.chdir(self.work_dir)
+        for xdg_val in ('', 'relative/cache'):
+            try:
+                with patch.dict(
+                    os.environ,
+                    {'HOME': str(self.fake_home), 'XDG_CACHE_HOME': xdg_val},
+                    clear=False,
+                ):
+                    reloaded_log = importlib.reload(logger_mod)
+                    self.assertEqual(
+                        reloaded_log.Log._cache_root, self.fake_home / '.cache'
+                    )
+                    self.assertEqual(
+                        reloaded_log.Log.logfile,
+                        self.fake_home / '.cache' / 'protonfixes' / 'protonfixes.log',
+                    )
+                    self.assertFalse((self.work_dir / 'protonfixes').exists())
+            finally:
+                importlib.reload(logger_mod)
+
+    def test_run_fix_local_respects_xdg_config_home(self):
+        """Verifies _run_fix_local loads gamefixes and updates sys.path under XDG_CONFIG_HOME."""
+        pf_cfg_dir = self.xdg_config / 'protonfixes'
+        localfixes_dir = pf_cfg_dir / 'localfixes'
+        localfixes_dir.mkdir(parents=True)
+        localfixes_dir.chmod(0o700)
+
+        marker = self.base_dir / 'xdg_fix_ran.txt'
+        (localfixes_dir / '999991.py').write_text(
+            'from pathlib import Path\n'
+            f'def main() -> None:\n'
+            f'    Path({str(marker)!r}).write_text("ran", encoding="utf-8")\n',
+            encoding='utf-8',
+        )
+
+        with patch.dict(
+            os.environ,
+            {'HOME': str(self.fake_home), 'XDG_CONFIG_HOME': str(self.xdg_config)},
+            clear=False,
+        ):
+            self._clear_localfixes_modules()
+            result = fix._run_fix_local('999991', 'main')
+            self.assertTrue(result)
+            self.assertEqual(marker.read_text(encoding='utf-8'), 'ran')
+            self.assertIn(str(pf_cfg_dir), sys.path)
+            self.assertNotIn(str(self.fake_home / '.config' / 'protonfixes'), sys.path)
+            self.assertFalse((self.fake_home / '.config').exists())
+
+            # Repeated calls should not duplicate config_dir in sys.path
+            fix._run_fix_local('999991', 'main')
+            self.assertEqual(sys.path.count(str(pf_cfg_dir)), 1)
+
+    def test_run_fix_local_empty_and_unset_xdg_fallback_to_home(self):
+        """Verifies _run_fix_local falls back to ~/.config/protonfixes when XDG_CONFIG_HOME is empty or unset."""
+        pf_cfg_dir = self.fake_home / '.config' / 'protonfixes'
+        localfixes_dir = pf_cfg_dir / 'localfixes'
+        localfixes_dir.mkdir(parents=True)
+        localfixes_dir.chmod(0o700)
+
+        os.chdir(self.work_dir)
+        for idx, xdg_val in enumerate(('', None)):
+            game_id = f'99998{idx}'
+            marker = self.base_dir / f'fallback_fix_{idx}.txt'
+            (localfixes_dir / f'{game_id}.py').write_text(
+                'from pathlib import Path\n'
+                f'def main() -> None:\n'
+                f'    Path({str(marker)!r}).write_text("fallback", encoding="utf-8")\n',
+                encoding='utf-8',
+            )
+
+            env = {'HOME': str(self.fake_home)}
+            if xdg_val is not None:
+                env['XDG_CONFIG_HOME'] = xdg_val
+
+            with patch.dict(os.environ, env, clear=False):
+                if xdg_val is None:
+                    os.environ.pop('XDG_CONFIG_HOME', None)
+                self._clear_localfixes_modules()
+                result = fix._run_fix_local(game_id, 'main')
+                self.assertTrue(result)
+                self.assertEqual(marker.read_text(encoding='utf-8'), 'fallback')
+                self.assertIn(str(pf_cfg_dir), sys.path)
+
+    def test_is_custom_verb_respects_xdg_config_home(self):
+        """Verifies util.is_custom_verb resolves local custom verbs under XDG_CONFIG_HOME."""
+        verbs_dir = self.xdg_config / 'protonfixes' / 'localfixes' / 'verbs'
+        verbs_dir.mkdir(parents=True)
+        verb_file = verbs_dir / 'xdg_test_verb.verb'
+        verb_file.write_text('# custom verb\n', encoding='utf-8')
+
+        with patch.dict(
+            os.environ,
+            {'HOME': str(self.fake_home), 'XDG_CONFIG_HOME': str(self.xdg_config)},
+            clear=False,
+        ):
+            resolved = util.is_custom_verb('xdg_test_verb')
+            self.assertEqual(resolved, str(verb_file))
+            self.assertFalse((self.fake_home / '.config').exists())
+
+    def test_is_custom_verb_empty_and_unset_xdg_fallback_to_home(self):
+        """Verifies util.is_custom_verb falls back to ~/.config/protonfixes when XDG_CONFIG_HOME is empty or unset."""
+        verbs_dir = self.fake_home / '.config' / 'protonfixes' / 'localfixes' / 'verbs'
+        verbs_dir.mkdir(parents=True)
+        verb_file = verbs_dir / 'fallback_test_verb.verb'
+        verb_file.write_text('# fallback verb\n', encoding='utf-8')
+
+        os.chdir(self.work_dir)
+        for xdg_val in ('', None):
+            env = {'HOME': str(self.fake_home)}
+            if xdg_val is not None:
+                env['XDG_CONFIG_HOME'] = xdg_val
+
+            with patch.dict(os.environ, env, clear=False):
+                if xdg_val is None:
+                    os.environ.pop('XDG_CONFIG_HOME', None)
+                resolved = util.is_custom_verb('fallback_test_verb')
+                self.assertEqual(resolved, str(verb_file))
 
 
 if __name__ == '__main__':

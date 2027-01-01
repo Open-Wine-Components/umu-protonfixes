@@ -22,7 +22,7 @@ from typing import Any
 from collections.abc import Mapping, Generator, Callable
 
 from .logger import log
-from .config import config
+from .config import config, get_localfixes_dir
 from .steamhelper import install_app
 from . import vdf
 
@@ -296,10 +296,11 @@ def is_custom_verb(verb: str) -> bool | str:
     verb_dir = 'verbs'
 
     # check local custom verbs
-    verbpath = os.path.expanduser('~/.config/protonfixes/localfixes/' + verb_dir)
-    if os.path.isfile(os.path.join(verbpath, verb_name)):
-        log.debug(f'Using local custom winetricks verb from: {verbpath}')
-        return os.path.join(verbpath, verb_name)
+    local_verbpath = get_localfixes_dir() / verb_dir
+    local_verb = local_verbpath / verb_name
+    if local_verb.is_file():
+        log.debug(f'Using local custom winetricks verb from: {local_verbpath}')
+        return str(local_verb)
 
     # check custom verbs
     verbpath = os.path.join(os.path.dirname(__file__), verb_dir)
