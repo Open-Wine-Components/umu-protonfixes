@@ -1,0 +1,1 @@
+../gamefixes-steam/566050.py
